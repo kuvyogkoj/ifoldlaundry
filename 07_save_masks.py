@@ -23,6 +23,8 @@ def main() -> None:
     # create directory and save masks
     output_dir = Path("saved_masks")
     output_dir.mkdir(parents=True, exist_ok=True)
+    # Loops through each image result of the batch
+    # NOTE that each image contains 3 dictionaries (scores, boxes, masks) each indices being a segmentation 
     for i in range(len(segments)):
         save_masks(segments[i], output_dir)
     

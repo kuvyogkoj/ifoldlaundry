@@ -34,6 +34,12 @@ MIN_DEPTH = 20  # Minimum valid depth distance in mm
 MAX_DEPTH = 10000  # Maximum valid depth distance in mm
 
 class Camera:
+    """
+    Usage:
+        run: start() -> get_frames() -> (process the returned frames) -> stop()
+
+        debug_visualization() provides an overlay they you can display with cv2
+    """
     def __init__(self, hw):
         # Initialize Pipeline, Config, and alignment settings
         if not self._cam_exist():
@@ -67,6 +73,8 @@ class Camera:
             1) Capture RGB and depth frames
             2) Perform D2C alignment
             3) Convert frames into NumPy arrays
+
+            returns: color_image (numpy.ndarray in BGR format), depth_data (numpy.ndarray)
         """
 
         # Capture RGB and depth frames
@@ -98,6 +106,13 @@ class Camera:
         return color_image, depth_data
 
     def debug_visualization(self, color_image, depth_data):
+        """
+        Provides an overlay to visualize with opencv imshow()
+
+        Must use get frames first to get color and depth values to display visualization
+
+        returns: overlay
+        """
         if self.hw:
             depth_data = np.clip(depth_data, MIN_DEPTH, MAX_DEPTH)
         else:
@@ -119,10 +134,16 @@ class Camera:
         return overlay
 
     def stop(self):
+        """
+        Stops the pipeline
+        """
         self.pipeline.stop()
 
     # Helper Functions
     def _cam_exist(self) -> bool:
+        """
+        Checks if a compatible camera is avaliable to use
+        """
         ctx = Context()
         device_list = ctx.query_devices()
         if device_list.get_count() == 0:
@@ -184,6 +205,11 @@ class Camera:
         return config
 
     def _get_frameset(self):
+        """
+        returns a frameset (ColorFrame, DepthFrame)
+        
+        returns: frames (FrameSet)
+        """
         try:
             frames = self.pipeline.wait_for_frames(1000)
             if not frames:
@@ -213,6 +239,12 @@ class Camera:
             raise RuntimeError(f"Failed to retrieve frame set: {e}") from e
   
     def _get_color_depth_frame(self, frames):
+        """
+        Aligns the color and depth frame to D2C and undistorts the frame if distortion
+        is present
+
+
+        """
         color_frame = frames.get_color_frame()
         depth_frame = frames.get_depth_frame()
         if not (color_frame and depth_frame):

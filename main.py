@@ -1,8 +1,4 @@
-
-import sys
 from transformers import Sam3Model, Sam3Processor
-from pyorbbecsdk_cam import Pipeline
-from PIL import Image
 from pathlib import Path
 import torch
 import numpy as np
@@ -28,7 +24,7 @@ def main() -> None:
                      https://orbbec.github.io/pyorbbecsdk/                     
     """
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    # processor, model = load_sam(device)
+    processor, model = load_sam(device)
     prompt = "clothes"
 
     cam = Camera(hw=True)
@@ -39,7 +35,19 @@ def main() -> None:
         except RuntimeError:
             continue
 
+        # Computation
+        
+        # process input
+        image = cv2.cvtColor(color_image, cv2.COLOR_BGR2RGB)
+        process_input(image, processor, model, prompt, device)
+
+        # get segmentation masks from color image
+        # use mask to overlay the depth_data to get localized depth
+        # try to output those folds visually
+        
+        # Visualization
         overlay = cam.debug_visualization(color_image=color_image, depth_data=depth_data)
+        
         cv2.imshow("cam", overlay)
         
         # Quit Process
@@ -48,13 +56,13 @@ def main() -> None:
             cam.stop()
             break
             
-def process_input(frame, model, processor, prompt, device) -> np.array:
+def process_input(frame, processor, model, prompt, device) -> np.array:
     """"
     This function processes image captured from the camera and converts
     it's format into a form that is usable for our segmentation model (SAM)
     then calls 'process_output(...)' to create and image overlay
     """
-    image_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    image_rgb = frame
 
     inputs = processor(images=image_rgb, text=prompt, return_tensors="pt").to(device)
 
@@ -66,9 +74,9 @@ def process_input(frame, model, processor, prompt, device) -> np.array:
 
     output_dir = Path("saved_masks")
     output_dir.mkdir(parents=True, exist_ok=True)
-    return process_output(image_rgb, segments[0], output_dir, 0.5)
+    return _process_output(image_rgb, segments[0], output_dir, 0.5)
 
-def process_output(frame, results, output_dir, alpha) -> np.array:
+def _process_output(frame, results, output_dir, alpha) -> np.array:
     """
     This function is called by process_input. It returns a mask overlay pased on the 
     segmentations passed in. 
