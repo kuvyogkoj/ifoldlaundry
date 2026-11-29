@@ -1,6 +1,5 @@
 
 import sys
-print(sys.executable) 
 from transformers import Sam3Model, Sam3Processor
 from pyorbbecsdk_cam import Pipeline
 from PIL import Image
@@ -8,6 +7,8 @@ from pathlib import Path
 import torch
 import numpy as np
 import cv2
+
+from pyorbbecsdk_cam import Camera
 
 
 def main() -> None:
@@ -30,33 +31,22 @@ def main() -> None:
     # processor, model = load_sam(device)
     prompt = "clothes"
 
-    pipeline = Pipeline()
-    pipeline.start()
-
-    # cap = cv2.VideoCapture(0)
+    cam = Camera(hw=True)
+    cam.start()
     while True:
-        frames = pipeline.wait_for_frames(1000)
-        if frames is None:
+        try:
+            color_image, depth_data = cam.get_frames()
+        except RuntimeError:
             continue
 
-        color_frame = frames.get_color_frame()
-        depth_frame = frames.get_depth_frame()
-        # if processed_frame is None:
-        #     cv2.imshow("Webcam", frame)
-        # else:
-        #     cv2.imshow("Webcam", processed_frame)
-
+        overlay = cam.debug_visualization(color_image=color_image, depth_data=depth_data)
+        cv2.imshow("cam", overlay)
+        
+        # Quit Process
         key = cv2.waitKey(1) & 0xFF
-
-        if key == ord("q"):
+        if key in (ord("q"), 27):
+            cam.stop()
             break
-
-        if key == ord("c"):
-            mask_overlay = process_input(frame, model, processor, prompt, device)
-            processed_frame = cv2.cvtColor(mask_overlay, cv2.COLOR_RGB2BGR)
-    # cap.release()
-    cv2.destroyAllWindows()
-
             
 def process_input(frame, model, processor, prompt, device) -> np.array:
     """"
