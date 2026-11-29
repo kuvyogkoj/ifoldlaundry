@@ -56,11 +56,225 @@ ESC_KEY = 27
 MIN_DEPTH = 20  # Minimum valid depth distance in mm
 MAX_DEPTH = 10000  # Maximum valid depth distance in mm
 
+class Camera:
+    def __init__(self, hw):
+        # Initialize Pipeline, Config, and alignment settings
+        assert(self._cam_exist(), "Device Not Found! Please connect an Orbbec camera and try again.")
+
+        self.hw = hw
+
+        self.pipeline = Pipeline()
+
+        self.color_undistort = None
+        self.config = self._setup_config(self.pipeline)
+
+    def start(self):
+        try:
+            self.pipeline.start(self.config)
+        except Exception as e:
+            raise RuntimeError(f"Pipeline start error: {e}") from e
+
+        # -- Color undistortion for Dabai A series --
+        # After start so the device pipeline is ready; checked by VID/PID.
+        try:
+            dev_info = self.pipeline.get_device().get_device_info()
+            if is_dabai_a_series_device(dev_info.get_vid(), dev_info.get_pid()):
+                self.color_undistort = UnDistortionFilter(OBStreamType.COLOR_STREAM)
+                print("Dabai A series detected: enabled color undistortion")
+        except Exception as e:
+            raise RuntimeError(f"Pipeline start error: {e}") from e
+        
+    def get_frames(self):
+        """
+            1) Capture RGB and depth frames
+            2) Perform D2C alignment
+            3) Convert frames into NumPy arrays
+        """
+
+
+        # Capture RGB and depth frames
+        frames = self._get_frameset()
+        if frames == None:
+            raise RuntimeError("Failed to retrieve frames")
+        
+        # Aligns and retrieve color_frame (ColorFrame) and depth_frame (DepthFrame)
+        color_frame, depth_frame = self._get_color_depth_frame(frames)
+        
+        # -- Convert color frame --
+        color_image = frame_to_bgr_image(color_frame)
+        if color_image is None:
+            raise RuntimeError("Failed to convert color_frame to BGR")
+
+        # -- Convert depth frame --
+        try:
+            depth_data = np.frombuffer(depth_frame.get_data(), dtype=np.uint16).reshape(
+                (depth_frame.get_height(), depth_frame.get_width())
+            )
+        except ValueError as e:
+            raise RuntimeError("Unable to retrieve depth_data") from e
+
+        depth_data = depth_data.astype(np.float32) * depth_frame.get_depth_scale()
+
+        return color_image, depth_data
+
+    def debug_visualization(self, color_image, depth_data):
+        if self.hw:
+            depth_data = np.clip(depth_data, MIN_DEPTH, MAX_DEPTH)
+        else:
+            depth_data = np.where((depth_data > MIN_DEPTH) & (depth_data < MAX_DEPTH), depth_data, 0)
+
+        # Normalize for visualization
+        depth_image = cv2.normalize(depth_data, None, 0, 255, cv2.NORM_MINMAX)
+        depth_image = cv2.applyColorMap(depth_image.astype(np.uint8), cv2.COLORMAP_JET)
+
+        # Resize depth to match color dimensions (needed when HW D2C is disabled)
+        h, w = color_image.shape[:2]
+        if depth_image.shape[:2] != (h, w):
+            depth_image = cv2.resize(depth_image, (w, h), interpolation=cv2.INTER_NEAREST)
+
+        # -- Blend and display --
+        blend_alpha = self.alpha if self.hw else 0.5
+        overlay = cv2.addWeighted(color_image, 1 - blend_alpha, depth_image, blend_alpha, 0)
+
+        return overlay
+
+    def stop(self):
+        self.pipeline.stop()
+
+    # Helper Functions
+    def _cam_exist(self) -> bool:
+        ctx = Context()
+        device_list = ctx.query_devices()
+        if device_list.get_count() == 0:
+            print("Device Not Found! Please connect an Orbbec camera and try again.")
+            return False
+        return True
+
+    
+    def _setup_config(self, pipeline: Pipeline):
+        """
+        Configures, Software or Hardware, alignment between RGB and Depth streams
+
+        Uses hardware D2C alignment when enabled 
+        Otherwise, configure to software D2C alignmemnt
+
+        Attributes initialized:
+            self.enable_hw_d2c (bool): Whether hardware D2C alignment is active
+            self.alpha (float): Depth overlay transparency, initially 0.5
+            self.alpha_step (float): Transparency adjustment increment, 0.1
+            self.hw_d2c_undist_configured (bool): Whether hardware D2C
+                color undistortion has been configured
+            self.align_mode (int): Alignment direction
+                0 = Depth-to-Color, 1 = Color-to-Depth
+            self.enable_sync (bool): Whether frame synchronization is enabled
+            self.align_filter (AlignFilter): Software alignment filter targeting
+                the RGB stream
+        """
+        # ------------------------------------------------------------------
+        # Stream setup — differs between SW and HW mode
+        # ------------------------------------------------------------------
+        if self.hw:
+            # ---- Hardware D2C mode ----
+            try:
+                pipeline.enable_frame_sync()
+            except Exception as e:
+                print(f"Frame sync warning: {e}")
+
+            config = get_hw_stream_config(pipeline)
+            if config is None:
+                raise RuntimeError("ERROR: Hardware D2C is not supported on this device. Try without --hw.")
+
+            self.enable_hw_d2c = True
+            self.alpha = 0.5
+            self.alpha_step = 0.1
+
+            # Color undistortion for Dabai A series (HW D2C mode only)
+            self.hw_d2c_undist_configured = False
+
+        else:
+            # ---- Software AlignFilter mode ----
+            config = Config()
+            self.align_mode = 0  # 0 = D2C, 1 = C2D
+            self.enable_sync = False
+
+            try:
+                profile_list = pipeline.get_stream_profile_list(OBSensorType.COLOR_SENSOR)
+                color_profile = profile_list.get_video_stream_profile(0, 0, OBFormat.RGB, 0)
+                config.enable_stream(color_profile)
+
+                profile_list = pipeline.get_stream_profile_list(OBSensorType.DEPTH_SENSOR)
+                depth_profile = profile_list.get_default_video_stream_profile()
+                config.enable_stream(depth_profile)
+
+                config.set_frame_aggregate_output_mode(OBFrameAggregateOutputMode.FULL_FRAME_REQUIRE)
+            except Exception as e:
+                raise RuntimeError(f"Stream configuration error: {e}") from e
+
+            self.align_filter = AlignFilter(align_to_stream=OBStreamType.COLOR_STREAM)
+            
+        return config
+
+    def _get_frameset(self):
+        try:
+            frames = self.pipeline.wait_for_frames(1000)
+            if not frames:
+                return None
+
+            # Hardware D2C color undistortion (DaBai A only)
+            if self.hw and self.color_undistort:
+                if not self.hw_d2c_undist_configured:
+                    raw_depth = frames.get_depth_frame()
+
+                    if raw_depth:
+                        prof = raw_depth.get_stream_profile()
+                        intrinsic = prof.get_intrinsic()
+
+                        self.color_undistort.set_new_camera_matrix(intrinsic)
+                        self.hw_d2c_undist_configured = True
+
+                if self.hw_d2c_undist_configured:
+                    result = self.color_undistort.process(frames)
+
+                    if not result:
+                        return None
+                    frames = result
+
+            return frames
+        except Exception:
+            print("Exception occured in get_frameset(self)")
+            return None
+  
+    def _get_color_depth_frame(self, frames):
+        color_frame = frames.get_color_frame()
+        depth_frame = frames.get_depth_frame()
+        assert(color_frame and depth_frame, "Color or Depth frame not found")
+
+        # -- Color undistortion & alignment (SW mode) --
+        if not self.hw:
+            # Undistort Dabai A color first (before alignment)
+            if self.color_undistort:
+                frames = self.color_undistort.process(frames)
+                if frames == None:
+                    raise RuntimeError("Tried to undistort frame but Frame returned None")
+                    
+            frames = self.align_filter.process(frames)
+            if frames == None:
+                raise RuntimeError("Tried align frame (D2C) but returned Frame returned None")
+            
+            color_frame = frames.get_color_frame()
+            depth_frame = frames.get_depth_frame()
+            if not (color_frame and depth_frame):
+                raise RuntimeError("Color or Depth frame not found after alignment")
+            
+        return color_frame, depth_frame
+
+
+
+
 
 # ---------------------------------------------------------------------------
 # Hardware D2C helpers (used only with --hw)
 # ---------------------------------------------------------------------------
-
 
 def get_hw_stream_config(pipeline: Pipeline):
     """
@@ -89,13 +303,7 @@ def get_hw_stream_config(pipeline: Pipeline):
     return None
 
 
-def switch_hw_d2c(pipeline: Pipeline, config: Config, enable: bool):
-    """Stop the pipeline, flip the HW D2C align mode, and restart."""
-    pipeline.stop()
-    time.sleep(0.1)
-    config.set_align_mode(OBAlignMode.HW_MODE if enable else OBAlignMode.DISABLE)
-    print(f"Hardware D2C: {'Enabled' if enable else 'Disabled'}")
-    pipeline.start(config)
+
 
 
 # ---------------------------------------------------------------------------
@@ -104,83 +312,7 @@ def switch_hw_d2c(pipeline: Pipeline, config: Config, enable: bool):
 
 
 def main():
-    # Check if device is connected
-    ctx = Context()
-    device_list = ctx.query_devices()
-    if device_list.get_count() == 0:
-        print("Device Not Found! Please connect an Orbbec camera and try again.")
-        return
 
-    parser = argparse.ArgumentParser(description="Color + Depth aligned viewer")
-    parser.add_argument(
-        "--hw",
-        action="store_true",
-        help="Use hardware D2C alignment instead of software AlignFilter",
-    )
-    args = parser.parse_args()
-
-    window_name = "Color + Depth Aligned  |  Q/ESC = quit"
-    cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
-    cv2.resizeWindow(window_name, 1280, 720)
-
-    pipeline = Pipeline()
-    config = None
-
-    # ------------------------------------------------------------------
-    # Stream setup — differs between SW and HW mode
-    # ------------------------------------------------------------------
-    color_undistort = None  # may be set to a filter after start (Dabai A only)
-    if args.hw:
-        # ---- Hardware D2C mode ----
-        try:
-            pipeline.enable_frame_sync()
-        except Exception as e:
-            print(f"Frame sync warning: {e}")
-
-        config = get_hw_stream_config(pipeline)
-        if config is None:
-            print("ERROR: Hardware D2C is not supported on this device. Try without --hw.")
-            return
-
-        enable_hw_d2c = True
-        alpha = 0.5
-        alpha_step = 0.1
-
-        # Color undistortion for Dabai A series (HW D2C mode only)
-        hw_d2c_undist_configured = False
-
-        print("\n========== Hardware D2C Align ==========")
-        print("T       : Enable / Disable HW D2C")
-        print("+ / -   : Adjust depth overlay transparency")
-        print("Q / ESC : Quit")
-        print("========================================\n")
-
-    else:
-        # ---- Software AlignFilter mode ----
-        config = Config()
-        align_mode = 0  # 0 = D2C, 1 = C2D
-        enable_sync = False
-
-        try:
-            profile_list = pipeline.get_stream_profile_list(OBSensorType.COLOR_SENSOR)
-            color_profile = profile_list.get_video_stream_profile(0, 0, OBFormat.RGB, 0)
-            config.enable_stream(color_profile)
-
-            profile_list = pipeline.get_stream_profile_list(OBSensorType.DEPTH_SENSOR)
-            depth_profile = profile_list.get_default_video_stream_profile()
-            config.enable_stream(depth_profile)
-
-            config.set_frame_aggregate_output_mode(OBFrameAggregateOutputMode.FULL_FRAME_REQUIRE)
-        except Exception as e:
-            print(f"Stream configuration error: {e}")
-            return
-
-        align_filter = AlignFilter(align_to_stream=OBStreamType.COLOR_STREAM)
-
-        print("\nControls:")
-        print("  T       — Toggle align direction  (D2C ↔ C2D)")
-        print("  F       — Toggle frame sync        (ON / OFF)")
-        print("  Q / ESC — Quit\n")
 
     # ------------------------------------------------------------------
     # Start pipeline
