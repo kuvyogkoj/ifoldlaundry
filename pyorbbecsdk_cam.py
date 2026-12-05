@@ -27,6 +27,8 @@ from pyorbbecsdk import (
     OBStreamType,
     Pipeline,
     UnDistortionFilter,
+    OBError,
+    PointCloudFilter
 )
 
 # --- Configuration Constants ---
@@ -40,7 +42,7 @@ class Camera:
 
         debug_visualization() provides an overlay they you can display with cv2
     """
-    def __init__(self, hw, config="default"):
+    def __init__(self, hw, config_type="default"):
         """
         config: "default", "point_cloud"
         """
@@ -53,7 +55,7 @@ class Camera:
         self.pipeline = Pipeline()
 
         self.color_undistort = None
-        self.config = self._setup_config(self.pipeline, config="point_cloud")
+        self.config = self._setup_config(self.pipeline, config_type=config_type)
 
     def start(self):
         try:
@@ -81,12 +83,16 @@ class Camera:
         """
 
         # Capture RGB and depth frames
-        frames = self._get_frameset()
-        if frames is None:
+        try:
+            frame_set = self.pipeline.wait_for_frames(1000)
+        except Exception as e:
+            raise RuntimeError(f"Failed to retrieve frame set: {e}") from e
+
+        if frame_set is None:
             raise RuntimeError("Failed to retrieve frames")
         
-        # Aligns and retrieve color_frame (ColorFrame) and depth_frame (DepthFrame)
-        color_frame, depth_frame = self._get_color_depth_frame(frames)
+        # Aligns and retrieve color_frame (ColorFrame) and depth_frame (DepthFrame) and the aligned frame set
+        color_frame, depth_frame, aligned_frame_set = self._get_color_depth_frame(frame_set)
         
         # -- Convert color frame --
         color_image = frame_to_bgr_image(color_frame)
@@ -106,7 +112,7 @@ class Camera:
         if color_image.shape[:2] != depth_data.shape:
             raise RuntimeError("RGB and depth dimensions do not match.")
 
-        return color_image, depth_data
+        return color_image, depth_data, aligned_frame_set
 
     def debug_visualization(self, color_image, depth_data):
         """
@@ -155,7 +161,7 @@ class Camera:
         return True
 
     
-    def _setup_config(self, pipeline: Pipeline, config: str):
+    def _setup_config(self, pipeline: Pipeline, config_type: str):
         """
         Configures, Software or Hardware, alignment between RGB and Depth streams
 
@@ -169,6 +175,8 @@ class Camera:
         """
         # ------------------------------------------------------------------
         # Stream setup — differs between SW and HW mode
+        # 
+        # enables frame sync
         # ------------------------------------------------------------------
         if self.hw:
             # ---- Hardware D2C mode ----
@@ -205,23 +213,28 @@ class Camera:
 
             self.align_filter = AlignFilter(align_to_stream=OBStreamType.COLOR_STREAM)
 
+        # changes configurations to enable point_cloud generation
+
+        if (config_type == "point_cloud"):
+                # ----- Build filter pipeline -----
+            self.point_cloud_filter = PointCloudFilter()
+
+            point_format = OBFormat.RGB_POINT
+            self.point_cloud_filter.set_create_point_format(point_format)
+
         return config
 
-    def _get_frameset(self):
+    def _get_color_depth_frame(self, frame_set):
         """
-        returns a frameset (ColorFrame, DepthFrame)
-        
-        returns: frames (FrameSet)
-        """
-        try:
-            frames = self.pipeline.wait_for_frames(1000)
-            if not frames:
-                return None
+        Aligns the color and depth frame to D2C and undistorts the frame if distortion
+        is present
 
-            # Hardware D2C color undistortion (DaBai A only)
-            if self.hw and self.color_undistort:
+        """
+        # Hardware D2C color undistortion (DaBai A only)
+        if self.hw: 
+            if self.color_undistort:
                 if not self.hw_d2c_undist_configured:
-                    raw_depth = frames.get_depth_frame()
+                    raw_depth = frame_set.get_depth_frame()
 
                     if raw_depth:
                         prof = raw_depth.get_stream_profile()
@@ -231,50 +244,33 @@ class Camera:
                         self.hw_d2c_undist_configured = True
 
                 if self.hw_d2c_undist_configured:
-                    result = self.color_undistort.process(frames)
-
-                    if not result:
-                        return None
-                    frames = result
-
-            return frames
-        except Exception as e:
-            raise RuntimeError(f"Failed to retrieve frame set: {e}") from e
-  
-    def _get_color_depth_frame(self, frames):
-        """
-        Aligns the color and depth frame to D2C and undistorts the frame if distortion
-        is present
-
-
-        """
-        color_frame = frames.get_color_frame()
-        depth_frame = frames.get_depth_frame()
-        if not (color_frame and depth_frame):
-            raise RuntimeError("Color or Depth frame not found")
-
-        # -- Color undistortion & alignment (SW mode) --
-        if not self.hw:
-            # Undistort Dabai A color first (before alignment)
-            if self.color_undistort:
-                frames = self.color_undistort.process(frames)
-                if frames == None:
-                    raise RuntimeError("Tried to undistort frame but Frame returned None")
+                    frame_set = self.color_undistort.process(frame_set)
                     
-            frames = self.align_filter.process(frames)
-            if frames == None:
+            aligned_frame_set = frame_set
+            if aligned_frame_set is None:
                 raise RuntimeError("Tried align frame (D2C) but returned Frame returned None")
             
-            color_frame = frames.get_color_frame()
-            depth_frame = frames.get_depth_frame()
-            if not (color_frame and depth_frame):
-                raise RuntimeError("Color or Depth frame not found after alignment")
+        # -- Color undistortion & alignment (SW mode) --
+        else:
+            # Undistort Dabai A color first (before alignment)
+            if self.color_undistort:
+                frame_set = self.color_undistort.process(frame_set)
+                if frame_set is None:
+                    raise RuntimeError("Tried to undistort frame but Frame returned None")
+
+            # Align the color and depth frames
+            aligned_frame_set = self.align_filter.process(frame_set)
+            if aligned_frame_set is None:
+                raise RuntimeError("Tried align frame (D2C) but returned Frame returned None")
             
-        return color_frame, depth_frame
+        # Extract the aligned color and depth farmes
+        color_frame = aligned_frame_set.get_color_frame()
+        depth_frame = aligned_frame_set.get_depth_frame()
 
-
-
-
+        if not (color_frame and depth_frame):
+            raise RuntimeError("Color or Depth frame not found after alignment")
+        
+        return color_frame, depth_frame, aligned_frame_set
 
 # ---------------------------------------------------------------------------
 # Hardware D2C helpers (used only with --hw)
