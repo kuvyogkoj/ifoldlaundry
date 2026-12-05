@@ -25,14 +25,23 @@ def main() -> None:
     """
     SERVER_URL = "http://127.0.0.1:8000/segment"
 
-    cam = Camera(hw=True)
+    cam = Camera(hw=True, config="point_cloud")
+
+    depth_profile_list = cam.pipeline.get_stream_profile_list(OBSensorType.DEPTH_SENSOR)
+    if depth_profile_list is None:
+        print("No proper depth profile, cannot generate point cloud")
+        return
+    depth_profile = depth_profile_list.get_default_video_stream_profile()
+    cam.config.enable_stream(depth_profile)
+    
     cam.start()
     while True:
         try:
             color_image, depth_data = cam.get_frames()
         except RuntimeError:
             continue
-
+        
+        
         # Visualization
         overlay = cam.debug_visualization(color_image=color_image, depth_data=depth_data)
         

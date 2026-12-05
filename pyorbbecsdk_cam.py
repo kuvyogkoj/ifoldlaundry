@@ -40,7 +40,10 @@ class Camera:
 
         debug_visualization() provides an overlay they you can display with cv2
     """
-    def __init__(self, hw):
+    def __init__(self, hw, config="default"):
+        """
+        config: "default", "point_cloud"
+        """
         # Initialize Pipeline, Config, and alignment settings
         if not self._cam_exist():
             raise RuntimeError("Device Not Found! Please connect an Orbbec camera and try again.")
@@ -50,7 +53,7 @@ class Camera:
         self.pipeline = Pipeline()
 
         self.color_undistort = None
-        self.config = self._setup_config(self.pipeline)
+        self.config = self._setup_config(self.pipeline, config="point_cloud")
 
     def start(self):
         try:
@@ -152,7 +155,7 @@ class Camera:
         return True
 
     
-    def _setup_config(self, pipeline: Pipeline):
+    def _setup_config(self, pipeline: Pipeline, config: str):
         """
         Configures, Software or Hardware, alignment between RGB and Depth streams
 
