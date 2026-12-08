@@ -46,7 +46,7 @@ def main() -> None:
         # try to output those folds visually
         
         # Visualization
-        overlay = cam.debug_visualization(color_image=color_image, depth_data=depth_data)
+        overlay = cam.visualize_2d(color_image=color_image, depth_data=depth_data)
         
         cv2.imshow("cam", overlay)
         
