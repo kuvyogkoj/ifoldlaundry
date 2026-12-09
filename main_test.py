@@ -5,6 +5,7 @@ import requests
 import io
 
 from pyorbbecsdk_cam import Camera
+import point_cloud_visualizer
 
 
 def main() -> None:
@@ -26,10 +27,10 @@ def main() -> None:
     SERVER_URL = "http://127.0.0.1:8000/segment"
 
     cam = Camera(hw=True, config_type="point_cloud")
+    viewer = point_cloud_visualizer.PointCloudVisualizer()
+    
     cam.start()
 
-    save_index = 0
-    running = True
     while True:
         try:
             color_image, depth_data, aligned_frame_set = cam.get_frames()
@@ -49,50 +50,19 @@ def main() -> None:
             break
         elif key in (ord("c"),):
             segments = _seg_request(SERVER_URL, color_frame=color_image, prompt="clothes")
-            masks = segments["masks"].astype(bool)
+            masks = segments["masks"]
 
-            xyz, rgb, point_cloud_frame = cam.create_point_cloud(aligned_frame_set)
-
-            h, w = masks.shape[1:]
-
-            if xyz.shape[0] != h * w:
-                raise RuntimeError("point mismatch")
+            union_xyz, union_rgb, clothing_instances = point_cloud_visualizer.process_masks(masks, aligned_frame_set)
             
-            xyz_image = xyz.reshape(h, w, 3)
-            rgb_image = rgb.reshape(h, w, 3)
+            if union_xyz is None or union_rgb is None:
+                print("union_xyz and union_rgb not found.")
+                print(f"\nunion_xyz -> {union_xyz}\nunion_rgb -> {union_rgb}")
+                continue
 
-
-            # ALL CLOTHING TOGETHER -- only for visualization
-            union_mask = np.any(masks, axis=0)
-
-            all_clothing_xyz = xyz_image[union_mask]
-            all_clothing_rgb = rgb_image[union_mask]
-            if cam.viewer is not None:
-                alive = cam.viewer.update(all_clothing_xyz, all_clothing_rgb)
-            if not alive:
+            if not viewer.update(union_xyz, union_rgb):
                 break
 
-            # retrieve mask info
-            clothing_instances = []
-
-            for i, mask in enumerate(masks):
-
-                mask = mask.astype(bool)
-
-                # Ensure mask corresponds to depth image
-
-
-
-                # 
-                clothing_xyz = xyz_image[mask]
-                clothing_rgb = rgb_image[mask]
-
-                clothing_instances.append({
-                    "mask": mask,
-                    "xyz": clothing_xyz,
-                    "rgb": clothing_rgb
-                })
-
+          
             # draw visualization
 
 def _seg_request(url, color_frame, prompt):
