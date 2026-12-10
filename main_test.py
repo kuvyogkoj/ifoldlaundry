@@ -40,9 +40,8 @@ def main() -> None:
         
         # Visualization
         overlay = cam.visualize_2d(color_image=color_image, depth_data=depth_data)
-        
         cv2.imshow("cam", overlay)
-        
+
         # Quit Process
         key = cv2.waitKey(1) & 0xFF
         if key in (ord("q"), 27):

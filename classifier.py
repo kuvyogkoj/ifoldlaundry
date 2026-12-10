@@ -5,6 +5,8 @@ import numpy as np
 import cv2
 from PIL import Image
 from pyorbbecsdk_cam import Camera
+import io
+import requests
 
 
 def main() -> None:
@@ -23,15 +25,15 @@ def main() -> None:
                      https://github.com/orbbec/pyorbbecsdk? 
                      https://orbbec.github.io/pyorbbecsdk/                     
     """
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    processor, model = load_sam(device)
-    prompt = "clothes"
+    global save_index
+    SERVER_URL = "http://127.0.0.1:8000/segment"
+    prompt = "pants"
 
     cam = Camera(hw=True)
     cam.start()
     while True:
         try:
-            color_image, depth_data = cam.get_frames()
+            color_image, depth_data, _ = cam.get_frames()
         except RuntimeError:
             continue
 
@@ -47,46 +49,40 @@ def main() -> None:
             cam.stop()
             break
         elif key in (ord("c"),):
-            image = cv2.cvtColor(color_image, cv2.COLOR_BGR2RGB)
             # captures objects and saves them in addition to returning an overlay
-            process_input(image, processor, model, prompt, device)
+            process_input(SERVER_URL, color_image, prompt)
 
-            cam.stop()
-            break
-            
-def process_input(frame, processor, model, prompt, device) -> np.array:
+
+
+def process_input(url ,color_frame, prompt):
     """"
     This function processes image captured from the camera and converts
     it's format into a form that is usable for our segmentation model (SAM)
     then calls 'process_output(...)' to create and image overlay
     """
-    image_rgb = frame
 
-    inputs = processor(images=image_rgb, text=prompt, return_tensors="pt").to(device)
 
-    with torch.inference_mode(): 
-        output = model(**inputs)
-
-    target_sizes = inputs["original_sizes"].cpu().tolist()
-    segments = processor.post_process_instance_segmentation(outputs=output, threshold=0.5, mask_threshold=0.3, target_sizes=target_sizes)
-
-    output_dir = Path(f"{prompt}_masks")
+    output_dir = Path(f"saved_masks/{prompt}_masks")
     output_dir.mkdir(parents=True, exist_ok=True)
-    return _process_output(image_rgb, segments[0], output_dir, 0.5, prompt)
+    segment = _seg_request(url, color_frame=color_frame, prompt=prompt)
+    _process_output(color_frame, segment, prompt, output_dir)
 
-def _process_output(frame, results, output_dir, alpha, prompt) -> np.array:
+def _process_output(color_frame, segment, prompt, output_dir):
     """
     This function is called by process_input. It returns a mask overlay pased on the 
     segmentations passed in. 
     """
-    overlay = np.asarray(frame).astype(np.float32).copy()
-    for i in range(len(results["masks"])):
-        file_path = output_dir / f"{prompt}_{i:04d}.png"
+    global save_index
+    existing_files = list(output_dir.glob("*.png"))
+    save_index = len(existing_files)
 
-        mask = results["masks"][i]
-        mask_bool = mask.cpu().numpy().astype(bool)
+    for i in range(len(segment["masks"])):
+        file_path = output_dir / f"{prompt}_{save_index:04d}.png"
 
-        mask_array = frame.copy()
+        mask = segment["masks"][i]
+        mask_bool = mask.astype(bool)
+
+        mask_array = color_frame.copy()
         mask_array[~mask_bool] = 0
         ys, xs = np.where(mask_bool)
 
@@ -94,17 +90,39 @@ def _process_output(frame, results, output_dir, alpha, prompt) -> np.array:
         y1, y2 = ys.min(), ys.max()
 
         cropped_array = mask_array[y1:y2 + 1, x1:x2 + 1]
-        
+
         mask_image = Image.fromarray(cropped_array)
         mask_image.save(file_path, "PNG")
         print(f"Saved instance{i} at {file_path}")
-        
-        color = np.array(np.random.randint(0, 256, 3), dtype=np.float32)
-        overlay[mask_bool] = ( (1 - alpha) * overlay[mask_bool] + alpha * color)
+        save_index += 1
 
-    overlay = np.clip(overlay, 0, 255).astype(np.uint8)
     print("processed frame")
-    return overlay
+
+def _seg_request(url, color_frame, prompt):
+    success, encoded = cv2.imencode(".png", color_frame) 
+
+    if not success:
+        raise RuntimeError("Failed to encode image")
+
+    response = requests.post(
+        url,
+        files={ "image": ("frame.png", encoded.tobytes(), "image/png") },
+        data={ "prompt": prompt },
+        timeout=60
+    )
+
+    response.raise_for_status()
+
+    buffer = io.BytesIO(response.content)
+
+    with np.load(buffer, allow_pickle=False) as data:
+        segments = {
+            "masks": data["masks"],
+            "boxes": data["boxes"],
+            "scores": data["scores"]
+        }
+
+    return segments
 
 def load_sam(device) -> tuple[Sam3Processor, Sam3Model]:
     processor = Sam3Processor.from_pretrained("facebook/sam3")
