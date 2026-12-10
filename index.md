@@ -1,4 +1,7 @@
 # Project Overview
+<video width="100%" controls>
+    <source src="videos/demonstration.mp4" type="video/mp4">
+</video>
 
 ## Motivation
 
