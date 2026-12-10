@@ -8,6 +8,8 @@ saved_masks/
 # Ignore images
 *.png
 *.jpg
+!images/
+!images/**
 
 # Ignore Practice Files
 [0-9][0-9]_*.py
