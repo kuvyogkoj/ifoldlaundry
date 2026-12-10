@@ -19,3 +19,5 @@ __pycache__/
 
 # Ignore MobileNet training images
 *_masks
+
+notes.txt
