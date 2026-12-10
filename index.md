@@ -16,8 +16,6 @@ The practicality of this project comes from advancements in artificial intellige
 - OpenCV
 - Orbbec RGB-D Camera
 
-## Methodology
-
 ## Approach
 For this project, I chose Meta's Segment Anything Model 3 (SAM 3) as the foundation for instance segmentation. I selected this model because of my previous experience with SAM and my access to an NVIDIA GPU capable of handling its computational demands. Using a general-purpose segmentation model allowed me to focus on developing a more specialized computer vision pipeline rather than training a model from scratch. Since the primary goal of this project is to explore what can be achieved through computer vision and artificial intelligence this approach provided greater flexibility to experiment with different techniques, evaluate their effectiveness, and identify potential applications.
 
@@ -40,13 +38,20 @@ The segmentation masks were resized to match the original image dimensions and a
 ### Visualization
 For visualization, I implemented a point cloud to represent the captured depth data. However, due to the higher computational cost, I chose to overlay a color-coded depth map onto the RGB image as the default visualization method. 
 ![2d-visualization](images/app.png)
-![3d-visualization](images/point_cloud_visualization.png)
 
 ## Results
+I was able to segment individual pieces of clothing, identify their positions within the image, and extract their 3D coordinates. The images below show the segmentation results and how the captured depth data can be visualized in 3D.
+*image: correct sementations*
 ![correct_segmentations](images/correct_segmentation.png)
+
+*image: 3d-visualization*
+![3d-visualization](images/point_cloud_visualization.png)
+
 
 ## Challenges and Limitations
 One of the main challenges was collecting and labeling enough data for training. Since clothing can change shape depending on how it is positioned, SAM 3 often struggled to generate accurate labels. The model also required a lot of computational resources, making training and fine-tuning more difficult.
+
+Another major challenge was hardware limitations. The Orbbec Gemini 2 camera struggled to capture small creases and folds in clothing. These details are important because they can help determine the orientation and shape of a garment. This limitation made it more difficult to identify specific points of interest using depth data.
 
 ## Future Work
 
@@ -63,14 +68,14 @@ The next step is to develop a classifier that can more accurately distinguish be
 
 ## References
 
-1.Orbbec pyorbbecsdk documentation.
+1.Orbbec *pyorbbecsdk* documentation.
 https://orbbec.github.io/pyorbbecsdk/.
 
-2.Orbbec pyorbbecsdk GitHub.
+2.Orbbec *pyorbbecsdk* GitHub.
 https://github.com/orbbec/pyorbbecsdk
 
 3.Meta AI *SAM 3*. GitHub.
 https://github.com/facebookresearch/sam3.
 
-4.Hugging Face. (n.d.). SAM 3 documentation. Transformers documentation.
+4.Hugging Face *SAM 3* documentation. Transformers documentation.
 https://huggingface.co/docs/transformers/model_doc/sam3
