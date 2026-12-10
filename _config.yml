@@ -1,0 +1,4 @@
+theme: jekyll-theme-cayman
+title: Clothing Segmentation
+description: A computer vision project using SAM 3 and RGB-D cameras.
+show_downloads: true
