@@ -66,6 +66,9 @@ I attempted to develop an automatic labeling pipeline, but SAM 3 struggled to di
 ### Future Implementation
 The next step is to develop a classifier that can more accurately distinguish between different types of clothing.
 
+## Conclusion
+This project demonstrated that a general purpose segmentation model could be combined with RGB-D data to detect clothing and extract its spatial information. Although there are limitations in segmentation accuracy, classification, and hardware capabilities.
+
 ## References
 
 1.Orbbec *pyorbbecsdk* documentation.
