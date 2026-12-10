@@ -1,6 +1,6 @@
 # Project Overview
 <video width="100%" controls>
-    <source src="videos/demonstration.mp4" type="video/mp4">
+    <source src="videos/cs566_project_2.mp4" type="video/mp4">
 </video>
 
 ## Motivation
