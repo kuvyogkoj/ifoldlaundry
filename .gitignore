@@ -14,3 +14,6 @@ saved_masks/
 
 # Ignore Cache
 __pycache__/
+
+# Ignore MobileNet training images
+*_masks

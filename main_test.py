@@ -26,7 +26,7 @@ def main() -> None:
     """
     SERVER_URL = "http://127.0.0.1:8000/segment"
 
-    cam = Camera(hw=True, config_type="point_cloud")
+    cam = Camera(hw=True)
     viewer = point_cloud_visualizer.PointCloudVisualizer()
     
     cam.start()
@@ -62,8 +62,8 @@ def main() -> None:
             if not viewer.update(union_xyz, union_rgb):
                 break
 
-          
-            # draw visualization
+            # send clothing_instance to classifier
+            
 
 def _seg_request(url, color_frame, prompt):
     success, encoded = cv2.imencode(".png", color_frame) 

@@ -1,3 +1,12 @@
+# ******************************************************************************
+#
+#
+# Sources: https://github.com/orbbec/pyorbbecsdk/blob/v2-main/examples/beginner/05_point_cloud.py#L472 
+#    Note: This is a class and these functions are copied from the repository listed above.
+#          I added two addition functions that assited me in extracting data:
+#          create_point_cloud() and process_masks()
+# ******************************************************************************
+
 import numpy as np
 
 from pyorbbecsdk import OBAlignMode  # type: ignore

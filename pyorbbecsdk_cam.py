@@ -3,15 +3,6 @@
 #
 #  Device requirement: All
 # ******************************************************************************
-
-
-import argparse
-import os
-import sys
-import time
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 import cv2
 import numpy as np
 from utils import frame_to_bgr_image, is_dabai_a_series_device
@@ -41,7 +32,7 @@ class Camera:
 
         debug_visualization() provides an overlay they you can display with cv2
     """
-    def __init__(self, hw, config_type="default"):
+    def __init__(self, hw):
         """
         config: "default", "point_cloud"
         """
@@ -54,10 +45,9 @@ class Camera:
         self.pipeline = Pipeline()
 
         self.color_undistort = None
-        # 
-        self.config = self._setup_config(self.pipeline, config_type=config_type)
 
-        self.viewer = PointCloudVisualizer()
+        self.config = self._setup_config(self.pipeline)
+
 
     def start(self):
         try:
@@ -115,10 +105,6 @@ class Camera:
             raise RuntimeError("RGB and depth dimensions do not match.")
 
         return color_image, depth_data, aligned_frame_set
-
-
-
-        return xyz, rgb, point_cloud_frame
     
     def visualize_2d(self, color_image, depth_data):
         """
@@ -167,7 +153,7 @@ class Camera:
         return True
 
     
-    def _setup_config(self, pipeline: Pipeline, config_type: str):
+    def _setup_config(self, pipeline: Pipeline):
         """
         Configures, Software or Hardware, alignment between RGB and Depth streams
 
